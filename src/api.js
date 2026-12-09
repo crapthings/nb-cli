@@ -1,11 +1,17 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { GoogleGenAI } from '@google/genai'
+import { Background, GoogleGenAI } from '@google/genai'
 import mime from 'mime'
 
 const NANO_BANANA_21_MODEL = 'gemini-nano-banana-2.1'
+const NANO_BANANA_3_MODEL = 'gemini-nano-banana-3'
 const DEFAULT_MODEL = NANO_BANANA_21_MODEL
 const LITE_MODEL = 'gemini-3.1-flash-lite-image'
+const BACKGROUND_MODES = new Map([
+  ['auto', Background.AUTO],
+  ['opaque', Background.OPAQUE],
+  ['transparent', Background.TRANSPARENT]
+])
 
 const MODEL_ALIASES = new Map([
   ['default', DEFAULT_MODEL],
@@ -14,6 +20,8 @@ const MODEL_ALIASES = new Map([
   ['nano-banana-2', 'gemini-3.1-flash-image-preview'],
   ['nano-banana-2.1', NANO_BANANA_21_MODEL],
   ['nanobanana-2.1', NANO_BANANA_21_MODEL],
+  ['nano-banana-3', NANO_BANANA_3_MODEL],
+  ['nanobanana-3', NANO_BANANA_3_MODEL],
   ['lite', LITE_MODEL],
   ['flash-lite', LITE_MODEL],
   ['nano-banana-lite', LITE_MODEL]
@@ -83,13 +91,13 @@ function resolveOutputPath (outputPath, mimeType, buffer) {
 
   const requestedExtension = normalizeExtension(existingExtension)
   if (requestedExtension !== normalizedExtension) {
-    throw new Error(`Requested .${requestedExtension} output, but Nano Banana returned .${normalizedExtension}. Use a .jpg filename, or omit the extension to save the model's native format automatically.`)
+    throw new Error(`Requested .${requestedExtension} output, but Nano Banana returned .${normalizedExtension}. Use a .${normalizedExtension} filename, or omit the extension to save the model's native format automatically.`)
   }
 
   return outputPath
 }
 
-function getClient () {
+function getClient (apiVersion) {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) {
     console.error('❌ Error: GEMINI_API_KEY environment variable is missing.')
@@ -98,12 +106,12 @@ function getClient () {
     console.error('  export GEMINI_API_KEY=your_api_key_here')
     process.exit(1)
   }
-  return new GoogleGenAI({ apiKey })
+  return new GoogleGenAI({ apiKey, apiVersion })
 }
 
 function normalizeImageSize (size, model = DEFAULT_MODEL) {
   let imageSize = '0.5K'
-  if (model === LITE_MODEL || model === NANO_BANANA_21_MODEL) {
+  if (model === LITE_MODEL || model === NANO_BANANA_21_MODEL || model === NANO_BANANA_3_MODEL) {
     imageSize = '1K'
   }
 
@@ -121,6 +129,13 @@ function normalizeImageSize (size, model = DEFAULT_MODEL) {
     throw new Error(`${NANO_BANANA_21_MODEL} only supports 1K, 2K, or 4K image output. Use --size 1k, 2k, or 4k, or omit --size.`)
   }
 
+  if (model === NANO_BANANA_3_MODEL) {
+    if (/^[1-9]\d*x[1-9]\d*$/i.test(imageSize)) return imageSize.toLowerCase()
+    if (!['1K', '2K', '4K', '8K'].includes(imageSize)) {
+      throw new Error(`${NANO_BANANA_3_MODEL} supports 1K, 2K, 4K, 8K, or WIDTHxHEIGHT image output.`)
+    }
+  }
+
   return imageSize
 }
 
@@ -130,16 +145,86 @@ function resolveModel (model) {
 }
 
 function resolveImageOptions (options = {}) {
-  const model = resolveModel(options.model)
-  return {
-    model,
-    imageSize: normalizeImageSize(options.size, model)
+  const mode = options.background?.toLowerCase()
+  if (mode !== undefined && !BACKGROUND_MODES.has(mode)) {
+    throw new Error('Use --background auto, opaque, or transparent.')
   }
+  if (options.transparent && mode !== undefined && mode !== 'transparent') {
+    throw new Error('--transparent cannot be combined with --background auto or opaque.')
+  }
+  const background = BACKGROUND_MODES.get(options.transparent ? 'transparent' : mode)
+  const model = resolveModel(options.model ?? (background ? NANO_BANANA_3_MODEL : undefined))
+  if (background && model !== NANO_BANANA_3_MODEL) {
+    throw new Error('Background options require --model nano-banana-3.')
+  }
+  const imageSize = normalizeImageSize(options.size, model)
+  if (background && imageSize.includes('x')) {
+    throw new Error('Background options require a preset size: 1K, 2K, 4K, or 8K.')
+  }
+  if (model === NANO_BANANA_3_MODEL && options.aspectRatio && imageSize.includes('x')) {
+    throw new Error('Custom dimensions cannot be combined with --aspect-ratio or used with icon. Use a preset size or omit --aspect-ratio.')
+  }
+  return { model, imageSize, ...(background && { background }) }
 }
 
-async function generateImage (prompt, outputPath, options = {}) {
-  const ai = getClient()
+function saveImage (data, mimeType, outputPath, transparent = false) {
+  const buffer = Buffer.from(data, 'base64')
+  if (transparent && (detectImageExtension(buffer) !== 'png' ||
+    buffer.subarray(12, 16).toString('ascii') !== 'IHDR' ||
+    ![4, 6].includes(buffer[25]))) {
+    throw new Error('Nano Banana did not return a PNG with an alpha channel.')
+  }
+  const finalPath = resolveOutputPath(outputPath, mimeType, buffer)
+  fs.writeFileSync(finalPath, buffer)
+  return finalPath
+}
+
+async function requestBackgroundImage (ai, parts, resolvedOptions, aspectRatio, outputPath) {
+  const transparent = resolvedOptions.background === Background.TRANSPARENT
+  const format = {
+    type: 'image',
+    background: resolvedOptions.background.toLowerCase(),
+    image_size: resolvedOptions.imageSize
+  }
+  if (aspectRatio) format.aspect_ratio = aspectRatio
+  if (transparent) format.mime_type = 'image/png'
+  const payload = {
+    model: resolvedOptions.model,
+    input: parts.map(part => part.inlineData
+      ? { type: 'image', data: part.inlineData.data, mime_type: part.inlineData.mimeType }
+      : { type: 'text', text: part.text }),
+    response_format: [format],
+    store: false
+  }
+  const requestOptions = { timeout_ms: 300_000 }
+  if (resolvedOptions.imageSize === '8K') {
+    const steps = new Set()
+    const stream = await ai.interactions.create({ ...payload, stream: true }, requestOptions)
+    for await (const event of stream) {
+      if (event.event_type === 'step.start' && event.step?.type === 'model_output') steps.add(event.index)
+      if (event.event_type === 'step.delta' && steps.has(event.index) &&
+        event.delta?.type === 'image' && event.delta.data) {
+        return saveImage(event.delta.data, event.delta.mime_type, outputPath, transparent)
+      }
+      if (event.event_type === 'error') throw new Error(event.error?.message || 'Image stream failed.')
+    }
+  } else {
+    const response = await ai.interactions.create(payload, requestOptions)
+    const image = response.output_image
+    if (image?.data) return saveImage(image.data, image.mime_type, outputPath, transparent)
+    if (response.errors?.length) throw new Error(response.errors[0].message || 'Image interaction failed.')
+  }
+  throw new Error('No image returned by the Interactions API.')
+}
+
+async function requestImage (parts, outputPath, options) {
   const resolvedOptions = resolveImageOptions(options)
+  const transparent = resolvedOptions.background === Background.TRANSPARENT
+  const extension = path.extname(outputPath)
+  if (transparent && extension && normalizeExtension(extension) !== 'png') {
+    throw new Error('Transparent output requires a .png filename or a filename with no extension.')
+  }
+  const ai = getClient(resolvedOptions.background ? 'v1beta' : undefined)
 
   const imageConfig = {
     imageSize: resolvedOptions.imageSize
@@ -160,111 +245,51 @@ async function generateImage (prompt, outputPath, options = {}) {
   const payload = {
     model: resolvedOptions.model,
     config,
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: prompt }]
-      }
-    ]
+    contents: [{ role: 'user', parts }]
   }
 
   try {
-    const response = await ai.models.generateContent(payload)
-
-    if (response.candidates && response.candidates.length > 0) {
-      const parts = response.candidates[0].content.parts
-      for (const part of parts) {
-        if (part.inlineData) {
-          const base64Image = part.inlineData.data
-          const mimeType = part.inlineData.mimeType || 'image/png'
-          const imageBuffer = Buffer.from(base64Image, 'base64')
-          const finalPath = resolveOutputPath(outputPath, mimeType, imageBuffer)
-          fs.writeFileSync(finalPath, imageBuffer)
-          return finalPath
-        }
-      }
-      throw new Error('No image part found in the API response.')
-    } else {
-      throw new Error('No candidates returned by the API.')
+    if (resolvedOptions.background) {
+      return await requestBackgroundImage(ai, parts, resolvedOptions, options.aspectRatio, outputPath)
     }
+    const stream = resolvedOptions.model === NANO_BANANA_3_MODEL && resolvedOptions.imageSize === '8K'
+    if (stream) config.httpOptions = { timeout: 300_000 }
+    const responses = stream
+      ? await ai.models.generateContentStream(payload)
+      : [await ai.models.generateContent(payload)]
+    let hasCandidates = false
+    for await (const response of responses) {
+      const candidate = response.candidates?.[0]
+      if (candidate) hasCandidates = true
+      for (const part of candidate?.content?.parts ?? []) {
+        if (part.thought || !part.inlineData?.data) continue
+        return saveImage(part.inlineData.data, part.inlineData.mimeType, outputPath)
+      }
+    }
+    throw new Error(hasCandidates ? 'No image part found in the API response.' : 'No candidates returned by the API.')
   } catch (err) {
     throw new Error(`API Request Failed: ${err.message}`)
   }
 }
 
+async function generateImage (prompt, outputPath, options = {}) {
+  return requestImage([{ text: prompt }], outputPath, options)
+}
+
 async function editImage (inputPath, prompt, outputPath, options = {}) {
-  const ai = getClient()
   if (!fs.existsSync(inputPath)) {
     throw new Error(`Input image not found at ${inputPath}`)
   }
 
-  const resolvedOptions = resolveImageOptions(options)
-
-  const imageConfig = {
-    imageSize: resolvedOptions.imageSize
-  }
-
-  if (options.aspectRatio) {
-    imageConfig.aspectRatio = options.aspectRatio
-  }
-
-  const config = {
-    thinkingConfig: {
-      thinkingLevel: 'MINIMAL'
-    },
-    imageConfig,
-    responseModalities: ['IMAGE']
-  }
-
-  try {
-    const base64Input = fs.readFileSync(inputPath, { encoding: 'base64' })
-    const mimeTypeInput = getInputMimeType(inputPath)
-
-    const payload = {
-      model: resolvedOptions.model,
-      config,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: prompt },
-            {
-              inlineData: {
-                data: base64Input,
-                mimeType: mimeTypeInput
-              }
-            }
-          ]
-        }
-      ]
-    }
-
-    const response = await ai.models.generateContent(payload)
-
-    if (response.candidates && response.candidates.length > 0) {
-      const parts = response.candidates[0].content.parts
-      for (const part of parts) {
-        if (part.inlineData) {
-          const base64Image = part.inlineData.data
-          const mimeTypeOut = part.inlineData.mimeType || 'image/png'
-          const imageBuffer = Buffer.from(base64Image, 'base64')
-          const finalPath = resolveOutputPath(outputPath, mimeTypeOut, imageBuffer)
-          fs.writeFileSync(finalPath, imageBuffer)
-          return finalPath
-        }
-      }
-      throw new Error('Model did not return an image format we could parse.')
-    } else {
-      throw new Error('No candidates returned by the API.')
-    }
-  } catch (err) {
-    throw new Error(`API Request Failed: ${err.message}`)
-  }
+  const mimeType = getInputMimeType(inputPath)
+  const data = fs.readFileSync(inputPath, { encoding: 'base64' })
+  return requestImage([{ text: prompt }, { inlineData: { data, mimeType } }], outputPath, options)
 }
 
 export {
   DEFAULT_MODEL,
   NANO_BANANA_21_MODEL,
+  NANO_BANANA_3_MODEL,
   LITE_MODEL,
   detectImageExtension,
   getInputMimeType,

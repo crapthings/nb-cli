@@ -3,6 +3,7 @@ import {
   DEFAULT_MODEL,
   LITE_MODEL,
   NANO_BANANA_21_MODEL,
+  NANO_BANANA_3_MODEL,
   detectImageExtension,
   getInputMimeType,
   normalizeImageSize,
@@ -69,6 +70,33 @@ describe('API helpers', () => {
       model: LITE_MODEL,
       imageSize: '1K'
     })
+  })
+
+  it('resolves Nano Banana 3 aliases and supports presets and custom dimensions', () => {
+    for (const model of ['Nano-Banana-3', 'nanobanana-3', NANO_BANANA_3_MODEL]) {
+      expect(resolveImageOptions({ model })).to.deep.equal({ model: NANO_BANANA_3_MODEL, imageSize: '1K' })
+    }
+    for (const size of ['1k', '2k', '4k', '8k']) {
+      expect(resolveImageOptions({ model: 'nano-banana-3', size }).imageSize).to.equal(size.toUpperCase())
+    }
+    expect(resolveImageOptions({ model: 'nano-banana-3', size: '1920X1080' }).imageSize).to.equal('1920x1080')
+    for (const size of ['512', '0.5k', '16k', '0x1080']) {
+      expect(() => resolveImageOptions({ model: 'nano-banana-3', size })).to.throw('supports 1K, 2K, 4K, 8K')
+    }
+    expect(() => resolveImageOptions({ model: 'nano-banana-3', size: '1920x1080', aspectRatio: '16:9' })).to.throw('Custom dimensions cannot be combined')
+  })
+
+  it('selects Nano Banana 3 for explicit background modes without changing the default', () => {
+    expect(resolveImageOptions({ transparent: true })).to.deep.equal({
+      model: NANO_BANANA_3_MODEL, imageSize: '1K', background: 'TRANSPARENT'
+    })
+    for (const background of ['auto', 'opaque', 'TRANSPARENT']) {
+      expect(resolveImageOptions({ background, model: 'nano-banana-3' }).background).to.equal(background.toUpperCase())
+    }
+    expect(() => resolveImageOptions({ background: 'transparent', model: 'lite' })).to.throw('require --model nano-banana-3')
+    expect(() => resolveImageOptions({ background: 'invalid' })).to.throw('Use --background')
+    expect(() => resolveImageOptions({ background: 'opaque', transparent: true })).to.throw('cannot be combined')
+    expect(() => resolveImageOptions({ transparent: true, size: '1920x1080' })).to.throw('require a preset size')
   })
 
   it('accepts the full lite model ID', () => {

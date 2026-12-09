@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Transparent Backgrounds**: Use `--transparent` or `--background transparent` with generate, edit, and icon to save a native Nano Banana 3 alpha PNG. The `--background` flag also accepts `auto` and `opaque` through Interactions v1beta.
+- **Nano Banana 3**: Select `--model nano-banana-3` for generate, edit, and icon. Supports 1K, 2K, 4K, and streamed 8K output. Generate and edit also accept custom `WIDTHxHEIGHT` without `--aspect-ratio`.
+
+### Changed
+- **Updated Dependencies**: Upgraded `@google/genai` to `^3.8.0`, `commander` to `^15.1.0`, `dotenv` to `^18.0.10`, and `mime` to `^4.1.2`.
+- **Output Filenames**: Automatic filenames now use the format returned by the model.
+
 ## [2.1.0] - 2026-10-10
 
 ### Changed

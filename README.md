@@ -12,7 +12,7 @@
 
 `nb-cli` is a lightweight command-line interface for **Nano Banana** Gemini image models. It allows you to create high-quality images from text prompts and perform sophisticated image editing by providing natural language instructions alongside an existing image.
 
-Use `.jpg` output filenames when you pass `-o`. If you omit the extension, `nb-cli` will save using the model's native output format automatically.
+Omit the extension when passing `-o` to save in the format the model returns automatically.
 
 ## 🚀 Getting Started
 
@@ -22,6 +22,8 @@ Use `.jpg` output filenames when you pass `-o`. If you omit the extension, `nb-c
 - [Google Gemini API Key](https://aistudio.google.com/app/apikey)
 
 ### 2. Installation
+
+Nano Banana 3 and the background options require nb-cli 2.2.0 or later. To try them from this source checkout, run `node bin/nb.js` after installing dependencies.
 
 **Using NPM (Global):**
 ```bash
@@ -44,7 +46,7 @@ npm link # To use 'nb' command locally
 ### 3. Configuration
 
 To use this CLI, you need a **Google Gemini API Key**.
-- **Get one for free at**: [Google AI Studio](https://aistudio.google.com/app/apikey)
+- Create a key in [Google AI Studio](https://aistudio.google.com/app/apikey). Nano Banana 3 requires the [paid Gemini API tier](https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/#try-nano-banana-3).
 
 Set the key in your shell environment:
 ```bash
@@ -74,6 +76,28 @@ Use [Nano Banana 2.1](https://ai.google.dev/gemini-api/docs/models/gemini-nano-b
 nb generate "A playful banana mascot sticker" -o mascot-21 --model nano-banana-2.1 -s 2k
 nb edit source.jpg "Make it blue" -o edited-21 --model nano-banana-2.1
 ```
+
+### Use Nano Banana 3
+
+Select [Nano Banana 3](https://docs.cloud.google.com/gemini/platform/models/gemini/nano-banana-3) with `--model nano-banana-3` (full ID `gemini-nano-banana-3`). It uses 1K by default and supports 2K, 4K, and streamed 8K output. For `generate` and `edit`, you can also pass exact pixel dimensions such as `1920x1080` with `--size`. Leave out `--aspect-ratio` when using exact dimensions. Nano Banana 2.1 remains the CLI default.
+
+```bash
+nb generate "An architectural rendering of a timber pavilion" --model nano-banana-3 -o pavilion
+nb edit source.jpg "Replace the background with a sunset" --model nano-banana-3 -s 1920x1080 -o sunset
+```
+
+Add `-s 8k` when you need large-format output. It can take several minutes.
+
+### Save a Transparent PNG
+
+Pass `--transparent` to `generate`, `edit`, or `icon` to request a native PNG with an alpha channel. It selects Nano Banana 3 unless you explicitly choose a model. Use a `.png` filename or omit the extension.
+
+```bash
+nb icon "An isolated banana sticker on a transparent background" --transparent -o banana-icon.png
+nb edit source.jpg "Remove the background and retain the product" --background transparent -o cutout
+```
+
+`--background auto` lets the model choose, and `--background opaque` requests an opaque background. Background options use the Gemini Interactions API v1beta and require a preset size (1K, 2K, 4K, or 8K). They cannot be combined with exact pixel dimensions.
 
 ### Generate an Icon
 Generate a 1:1 minimalist icon for a given prompt. This command automatically adds icon-specific keywords to your prompt.
@@ -121,10 +145,12 @@ Shout-out to [grokfilm.app](https://grokfilm.app/). The still-image technique re
 ### Options
 | Option | Short | Description | Default |
 | --- | --- | --- | --- |
-| `--output` | `-o` | Path to save the resulting image. Use a `.jpg` filename, or omit the extension to use the model's native format automatically. | `6-char-nanoid.jpg` |
-| `--size` | `-s` | Image resolution (1k, 2k, 4k; 512 with `nano-banana-2`) | 1k |
+| `--output` | `-o` | Path to save the resulting image. Omit the extension to use the model's native format automatically. | Random six-character name with the model's extension |
+| `--size` | `-s` | 1k, 2k, or 4k; 8k with `nano-banana-3`; 512 with `nano-banana-2`. Nano Banana 3 also accepts custom dimensions for `generate` and `edit` without background or aspect-ratio flags. | 1k |
 | `--aspect-ratio`| `-a` | Image aspect ratio (21:9, 16:9, 1:1, etc.); icon always uses 1:1 | Model-selected |
-| `--model` | `-m` | Model alias or ID. Use `nano-banana-2.1` for Nano Banana 2.1 (1K default; 1K/2K/4K). Use `lite` for `gemini-3.1-flash-lite-image`; Lite supports 1K output only. | `gemini-nano-banana-2.1` |
+| `--model` | `-m` | Model alias or ID. Use `nano-banana-3` for Nano Banana 3 or `nano-banana-2.1` for the default model. Use `lite` for `gemini-3.1-flash-lite-image`; Lite supports 1K output only. | `gemini-nano-banana-2.1` |
+| `--background` | | `auto`, `opaque`, or `transparent`. Selects Nano Banana 3 if no model is given. | Unset |
+| `--transparent` | | Shortcut for `--background transparent`. Saves a PNG with an alpha channel. | Off |
 
 #### Supported Aspect Ratios
 Ordered by the leading dimension (width) from largest to smallest:
@@ -135,9 +161,8 @@ Ordered by the leading dimension (width) from largest to smallest:
 
 #### Output Format
 
-- Use `.jpg` for output files, including with `-o`.
-- PNG, WEBP, and other output formats are not supported in this CLI.
-- If you leave the extension off, `nb-cli` will append the model's actual output format.
+- The CLI saves the bytes returned by the model without converting them.
+- If you specify an extension, it must match the returned format. Otherwise, the CLI adds the correct extension automatically.
 
 ---
 
@@ -145,9 +170,8 @@ Ordered by the leading dimension (width) from largest to smallest:
 
 - `bin/nb.js`: Entry point for the CLI tool.
 - `src/api.js`: Interactions with the Google Gemini (Nano Banana) API.
-- `src/commands.js`: Command handlers for `generate` and `edit`.
+- `src/commands.js`: Command handlers for `generate`, `edit`, and `icon`.
 - `test/`: Unit tests using `mocha` and `chai`.
-- `AGENTS.md`: Technical overview and project requirements.
 
 ## 💅 Coding Style
 

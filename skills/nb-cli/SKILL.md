@@ -19,11 +19,13 @@ Example trigger requests:
 
 ### 1. Image Generation
 Turn prompts into visuals using `nb generate <prompt>`.
-- Use `-o, --output <path>` for a specific path (otherwise generates a random 6-char `.jpg` filename).
+- Use `-o, --output <path>` for a specific path (otherwise generates a random six-character filename with the returned format).
 - Use `-s, --size <size>` to set resolution (`1k` (default), `2k`, `4k`; `512` requires `--model nano-banana-2`).
 - Use `-a, --aspect-ratio <ratio>` for your desired format (e.g., `16:9`, `21:9`).
+- Use `--model nano-banana-3` for Nano Banana 3 (1K/2K/4K/8K). Generate and edit also accept exact dimensions such as `-s 1920x1080` without `--aspect-ratio`.
 - The default model is Nano Banana 2.1. Use `--model nano-banana-2.1` for `gemini-nano-banana-2.1`; it defaults to `1k` and supports `1k`, `2k`, and `4k` only.
 - Use `-m, --model <model>` to pick a model alias or ID. Use `lite` for `gemini-3.1-flash-lite-image`; Lite supports `1k` output only.
+- Use `--transparent` on generate, icon, or edit for native Nano Banana 3 alpha PNG output. Use a `.png` filename or omit the extension. Background options require a preset size and cannot be combined with exact pixel dimensions.
 
 ### 2. Icon Generation
 Create 1:1 square icons using `nb icon <prompt>`.
